@@ -4,7 +4,7 @@ Indigo plugin that uses Raspberry Pis to track iBeacons / BLE devices and to rea
 sensors attached to the Pis. The Pis report to the Indigo server over the network; the plugin manages
 device states, triggers, and the sensor programs running on each Pi.
 
-- **Current version:** 2022.194.75 (2026-11-07) — release
+- **Current version:** 2026.195.1 (2026-12-04) — [release](https://github.com/kw123/pibeacon/releases/tag/2026.195.1)
 - **Author:** Karl Wachs
 - **Forum / support:** http://forums.indigodomo.com/viewforum.php?f=164
 - **Change log:** see `Contents/changelist.txt`
