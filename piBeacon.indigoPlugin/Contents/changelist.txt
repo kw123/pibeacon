@@ -1,3 +1,158 @@
+2026.195.1 @ 2026-12-04:   (NEW NUMBERING: the first level now names the indigo generation this
+                            plugin is for, and the second level goes up one. Previous: 2022.194.121)
+
+   FIXES:     THE RADIO ROLE PINS ARE NO LONGER ANNOUNCED IN THE INDIGO LOG WHEN THERE IS NOTHING TO
+              DO, AND NOTHING IS SAID TWICE. Which pins are in force is the answer to a question
+              nobody asks once they are right, and it was printed for every pinned rPi on EVERY plugin
+              start, because the memo that suppressed repeats lived in memory and a reload emptied it.
+              That memo now SURVIVES A RELOAD: it is a small json of its own - hciPinsAnnounced.json in
+              the plugin preferences dir, deliberately NOT pluginPrefs, which the config dialog
+              rewrites on every save. The indigo log now only hears what changed something or needs a
+              decision - a pin that CANNOT be honoured, a migration from the old slot-keyed form, or a
+              dropped leftover - and each of those only while it is news: a dongle that goes missing is
+              reported the first time and not at every start after it, and a pin edited back to what it
+              was is not reported at all. The full list still goes to the plugin's own log file on
+              every change, so the set in force can be looked up after the fact.
+              TWO SMALLER THINGS IN THE SAME PLACE: the picture is now assembled on every parameters
+              build and only the TELLING is gated, because the old test looked at the pins alone - a
+              radio that disappeared while the plugin ran, pins unchanged, was never noticed at all.
+              And a pin that cannot be honoured is named properly: it read "named by slot, radios not
+              reported yet", the wrong story told about the one case that needs action, and it now says
+              the radio is NOT PRESENT, that the pin does nothing, and that the role is being picked
+              automatically behind it.
+   FIXES:     THE RETIRED SLOT-KEYED RADIO PIN KEPT COMING BACK, AND THE REAL CULPRIT TURNED OUT TO BE
+              THE ONE-WIRE GPIO CHECK. The leftover hciRole_hciN pin was deleted on every start, the
+              deletion was verified gone - and it was there again at the next start, with nothing in
+              between that writes pins. It was the oneWireGpios validation ~200 lines further down: it
+              tested the stored pin against a list of (number, label) TUPLES, so "4" was never "in" it
+              and the branch fired on EVERY rPi on EVERY start. It then wrote the WHOLE pluginProps
+              dict back from a copy taken before the pin was deleted, handing the retired pin straight
+              back. The check now compares against the pin NUMBERS, so it only fires when the pin
+              really is unknown, and it writes the single key it wants to correct onto freshly fetched
+              props. SECOND, QUIETER BUG IN THE SAME THREE LINES: every rPi had its oneWireGpios
+              silently forced to 4 on every start, so a single pin set to anything else (17, 22, ..)
+              could never survive - a comma list was not affected.
+   NEW:       PRINT ALL SHELLY BLU PAIRING (BOND) INFO, under Plugins > piBeacon > "Print various info
+              to logfile..". One block per button device: which rPis hold keys for it RIGHT NOW, what
+              the bondedToRPI state says (that is the part that survives a plugin restart, and the two
+              disagreeing is itself the answer to most pairing puzzles), and what is saved here as a
+              backup - each entry naming the RADIO it came from, resolved to "which dongle of which rPi
+              that is today". A bond belongs to ONE radio: bluez keeps the keys per adapter in
+              /var/lib/bluetooth/<radio mac>/<shelly mac>/info and the shelly refuses a key offered
+              from any other adapter address, so a pairing can be perfectly intact and still unusable
+              because the connect role moved to another dongle. Keys saved for a button that no longer
+              has an indigo device are listed too. THE KEYS THEMSELVES ARE NOT PRINTED, only which key
+              sections exist: they are credentials and this log gets pasted into forum posts - the full
+              info files are in the json whose path the report ends with, along with the root-only
+              commands to read the originals on the rPi.
+   NEW:       THE iBEACON BROADCAST CAN NOW BE PINNED TO A RADIO, in the rPi device dialog under "pin a
+              role to a specific BLE radio". It was the one role the menu never offered - scanner,
+              BLEconnect and ignore were there - while the rPi log asked for it by name in two places
+              ("pin it in the device dialog if it really should move", "to keep the old identity
+              instead, pin .."), so that advice could not be followed. This radio's mac is the rPi's
+              IDENTITY: piMAC in every message, what the other rPis hear for online detection and what
+              the plugin links the rPi device to. Pinning it is therefore also the way to say "this
+              rPi IS this mac" and keep it that way when dongles come and go, instead of leaving it to
+              continuity plus the uart rule. Offered on every radio of a multi-radio rPi and it
+              outranks the automatic pick; one advertisement every 8-10 s costs its radio nothing.
+              THE ONE COST IS ON THE SCANNER: a legacy advertising command locks that controller out of
+              extended mode, so pinning the broadcast onto the scanning radio switches BLE5 OFF - with
+              a warning in the rPi log naming the radio, not silently. With a single radio nothing is
+              offered; that radio does every job.
+   FIXES:     THE WS90 WEATHER STATION REPORTED NOTHING BUT TEMPERATURE, HUMIDITY, PRESSURE AND LIGHT.
+              Those four come from the generic BLE sensor code that every sensor shares - everything
+              that is ONLY on this station did not: wind, gust, direction, rain total, rain detected,
+              UV index and dew point were decoded on the rPi, sent, and then dropped on arrival, because
+              nothing on the plugin side ever wrote them. The states existed and stayed empty. They are
+              now written on every reading, in the UNITS FROM THE PLUGIN CONFIG - wind and gust in the
+              speed unit, the rain total in the rain unit, the dew point in the temperature unit (the
+              station sends m/s, mm and Celsius). Which of the two "speed" values is the gust is no
+              longer a guess: the vendor doc lists the wind first and the gust second, so speed is the
+              wind and speed2 the gust.
+   NEW:       RAIN RIGHT NOW DRIVES onOffState on the WS90, so an indigo trigger can fire on "it started
+              raining" - the rain total only ever goes up and cannot answer that. The on/off text and
+              colour settings in the device dialog were already there for it. New state VOLTAGE: the
+              solar capacitor the station runs off (BTHome object 0C). batteryLevel is the AA backup
+              behind it, so a capacitor that sags a little further every day is the warning that the
+              panel is no longer keeping up. Reload the plugin once so the new state appears.
+   FIXES:     THE SERVICE BUTTON OF A DOOR/WINDOW SENSOR OR A WS90 IS NO LONGER TREATED AS A BUTTON
+              PRESS. Both have a button of their own - pairing/reset under the cover of the door
+              sensor, CAL on the station (1 click = BLE pairing, 2 = zigbee, 3 = LED, hold =
+              calibration) - and both broadcast it exactly like a BLU button does, so it landed in the
+              button handler. On the WS90 that aborted the whole reading, because the handler writes
+              event states a weather station has not got. ON A DOOR SENSOR IT COST THE DOOR EVENT: the
+              press arrives in the SAME message as the window state, the handler claimed the message,
+              and the open/close in it was never looked at - instead the press switched onOffState on
+              for two seconds, which on a door sensor means OPEN, so one touch of that button read as
+              the door opening and closing again. It also logged "key: buttonNumber not in states for
+              dev:b-BLEShellyDoor-.." per press and sent indigo off to rebuild that device's state
+              list. Both now fall through to their own handling, so the open/close or the weather
+              values in such a message are reported as usual. THE MOTION SENSOR IS UNCHANGED: a press
+              there switches onOffState on for 2 secs exactly as its device dialog says, and a press
+              and motion mean the same two seconds of onOffState, so it has nothing to lose to the
+              button handler but the word in "status". Presses of the service buttons are still
+              logged on the rPi, where they are what pairing is done with.
+   FIXES:     THE "pin stored as hci1 came from an older plugin version" NOTICE CAME BACK ON EVERY
+              PLUGIN START. A radio pin written by an older version recorded the SLOT (hci1) and not
+              the radio, so it has to be resolved against the radios the rPi reports now - and that
+              answer was worked out afresh every time, announced, and thrown away, because the memo
+              that suppressed the repeat lives in memory only. The resolved pin is now STORED PER
+              RADIO the first time it is worked out, which is exactly the write the old notice asked
+              you to make by hand ("open this rPi's device and save the dialog once"), so the line
+              appears once more and then never again. Nothing about which radio gets which role
+              changes: the stored answer is the same one the plugin was already applying. A slot
+              whose radio has not been reported yet is left alone and migrated on a later pass.
+              Leftover slot-keyed pins on an rPi whose dialog HAS been saved since the pins became
+              per-radio are deleted at the same time - they were already ignored, but no dialog
+              field writes them any more, so nothing else could ever have cleared them. AND THE
+              DEVICE DIALOG NO LONGER RESURRECTS THEM, which is why deleting them alone was not
+              enough: indigo fills that dialog FROM the device's properties and writes the whole lot
+              back when you save, so a property whose field no longer exists rode along and was
+              written again every single time - the plugin deleted the leftover on start, the next
+              save of the dialog put it back, and it announced dropping the same pin for ever. The
+              dialog now hands the old pin to the radio that holds that slot and drops the slot-keyed
+              entry, so saving it retires the old entry in the same go. The notice also NAMES the
+              entries it drops now, and it only says "dropped" for an entry that is VERIFIABLY
+              gone: the properties are read back after the write, so a cleanup can no longer be
+              announced on every plugin start without ever happening. If an entry cannot be deleted
+              it is noted in the plugin's own log file instead of the indigo log - it is ignored
+              either way, the pins listed above it are the ones in force, and there is nothing for
+              you to do about it.
+   FIXES:     SPEED IN km/h OR mph WAS WRONG ON THE DISTANCE SENSORS, by a factor of a few hundred:
+              10 m/s was reported as 0.1 km/h and as 0.045 mph. The conversion divided the reading
+              by the plugin-config speed value in every case, which is right for the LENGTH units
+              (where that value is the metres in one unit) and wrong for km/h and mph (where it is
+              a multiplier from m/s). All seven units now convert correctly. There is ONE table for
+              it, the new convSpeed(), shared with the WS90's wind and gust rather than copied.
+              The unit shown in the status column is spelled out - "km/h" and "in/s" instead of
+              "kmh" and "i/s"; the feet/s entry in the plugin config carries the value 0.348, a
+              typo for 0.3048, and it is LEFT as it is because it is the key existing configs have
+              stored - both spellings are accepted and the factor is right either way.
+
+2022.194.121 @ 2026-12-03:
+
+   CHANGED:   The SHELLY entries in "accept new beacons / type" now name the MODEL and what the device
+              reports, instead of a bare type name. The door sensor in particular read "Shelly BLE Door
+              button", which said nothing about WINDOWS and sent you to the BUTTON entry - it now reads
+              "Shelly BLU DOOR / WINDOW sensor (SBDW-002C)" and says that onOffState is true while the
+              magnet is AWAY, ie while the door or window is open. Motion is named the same way
+              (SBMO-003Z), and so is the button: "Shelly BLU BUTTON 1 (SBBT-002C) and BUTTON TOUGH
+              (SBBT-102C)", press types plus a buzzer a paired rPi can beep. Each device dialog points
+              at its own entry - door and motion used to send you to the button one. Display text only:
+              no stored type key changed, so devices already created keep working untouched.
+   CHANGED:   Dropped every reference to the SHELLY BLE DEBUG app, in the type menu and in the device
+              dialogs of the button, door/window, motion and WS90: beacon mode is a switch in the regular
+              SHELLY app now, and the second app is no longer needed. The pairing how-to says the same -
+              beacon mode is a separate switch in that same app, not a separate app.
+   FIXES:     A SHELLY DOOR / WINDOW OR MOTION DEVICE FILLED THE LOG with "executeUpdateStatesDict2:
+              key: bondedToRPI not in states for dev:b-BLEShellyDoor-.." on every single frame, plus
+              the "trying to add missing states" warning that follows it. Every shelly message carries
+              the sending rPi's own pairing answer, and that was recorded for whichever shelly device
+              the frame was for - but only the BUTTON can be paired (it is the only one with a buzzer
+              to write to) and only the button has a bondedToRPI state, so writing it on a door or a
+              motion sensor could never work. It is now recorded for the button only. Nothing was
+              wrong with the door device, and no state of it changes.
+
 2022.194.120 @ 2026-11-23:   (covers .106 - .120, the version each item landed in is in brackets)
 
    NEW:       ACTION "Send a BEEP to a shelly BLU button" (.120) - the buzzer from a trigger, a schedule,

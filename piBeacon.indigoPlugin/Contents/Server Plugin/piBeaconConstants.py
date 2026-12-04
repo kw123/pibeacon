@@ -1054,6 +1054,11 @@ _addingstates["WindDirection"]					= {"addTag":False, "States":{"direction":"Rea
 _addingstates["Rain"]							= {"addTag":False, "States":{"precipitation":"Real", "moistureDetected":"String"}}
 _addingstates["UVindex"]						= {"addTag":False, "States":{"UVindex":"Real"}}
 _addingstates["Dewpoint"]						= {"addTag":False, "States":{"dewpoint":"Real"}}
+# THE SUPERCAP, NOT THE AA CELLS. The station runs off a solar charged capacitor and falls back to
+# its batteries only when that runs flat, so batteryLevel on its own cannot say whether the panel is
+# keeping up - a capacitor that sags a little further every day is the warning that it is not.
+# BTHome object 0C, in the second of the two frames (shelly-api-docs, Ecowitt WS90, packet type 2).
+_addingstates["capVoltage"]					= {"addTag":False, "States":{"voltage":"Real"}}
 _addingstates["currentEvent"]					= {"addTag":False, "States":{"currentEvent":"String"}}
 _addingstates["previousEvent"]					= {"addTag":False, "States":{"previousEvent":"String"}}
 _addingstates["currentEventType"]				= {"addTag":False, "States":{"currentEventType":"String"}}
@@ -1136,6 +1141,7 @@ _stateListToDevTypes["WindDirection"]			= {"BLEShellyWS90":1}
 _stateListToDevTypes["Rain"]					= {"BLEShellyWS90":1}
 _stateListToDevTypes["UVindex"]					= {"BLEShellyWS90":1}
 _stateListToDevTypes["Dewpoint"]				= {"BLEShellyWS90":1}
+_stateListToDevTypes["capVoltage"]			= {"BLEShellyWS90":1}
 
 _stateListToDevTypes["cmd"]						= {"DF2301Q":1,"FaceGesture":1}
 _stateListToDevTypes["cmdAt"]					= {"DF2301Q":1,"FaceGesture":1}

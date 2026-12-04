@@ -136,6 +136,18 @@ exists to overrule it. With a single radio neither appears — that radio does e
 it would leave the Pi with no bluetooth. A pin also lifts the "BLE5 needs three radios" rule — you
 have said which radio does it.
 
+A pin is stored **per radio, keyed by its MAC** — not by slot — so it survives the renumbering that
+happens when a dongle is unplugged, replugged or added: `hci1` is not the same radio from one boot to
+the next, but `B0:82:E2:1F:77:37` is. (Plugin versions before 2026.195.0 stored the slot; those
+entries are migrated to the radio that held the slot, announced once, and then deleted.)
+
+**You only hear about pins when something is wrong.** The set in force goes to the plugin's own log
+file on every change; the Indigo log is told only when a pin **cannot be honoured** — its radio is
+not plugged in or not up, so the role is being picked automatically behind it — or when an old
+slot-keyed entry was migrated or dropped. Each of those is said **once**: the memo survives a plugin
+reload (`hciPinsAnnounced.json` in the plugin preferences folder), so a missing dongle is reported
+the first time and not at every start afterwards, and it is reported again if it goes missing again.
+
 Each radio has its own device state `hci0`…`hci3`, holding
 `mac / bus / usb-id / UP-DOWN / BLE4+5 / scan4+5`, so what the Pi found and what it decided is
 visible in Indigo. A radio pinned to "ignore" is still reported, with `ignored` as its function —
@@ -312,16 +324,36 @@ characteristic — is "write bonded", so beeping one needs a **pairing**. BlueZ 
 radio, so a pairing belongs to **one rPi**; the button accepts several at once, and the device
 state `bondedToRPI` lists them (e.g. `2,7`).
 
-**To pair:** tick the rPi in the device dialog, **save it**, then **hold the button next to that
-rPi past 10 seconds**. The hold does both jobs — it opens the button's pairing mode (about a
-minute) and the rPi that hears it close up arms itself and pairs inside that window. **It worked
-when the button beeps**, and the beep proves the pairing is usable, not merely stored. Nothing is
-started from the dialog; the full how-to is behind its "how to" tick.
+**To pair:** tick the rPi in the device dialog, **save it**, then stand next to that rPi and make
+the gesture. It differs per model, and the wrong one wastes the whole window:
+
+- **BLU Button Tough (SBBT-102C), door/window, motion** — **hold about 4 s and LET GO** to arm the
+  rPi (the event is sent on release, so do not keep holding), then **4 fast clicks** straight after
+  to open the button's own pairing window. A double or triple press arms the rPi too.
+- **Older BLU Button 1 (SBBT-002C)** — the **10 s hold** is the whole procedure, no clicks.
+
+**It worked when the button beeps** by itself a moment later, and that beep proves the pairing is
+usable rather than merely stored. Nothing is started from the dialog; the full how-to is behind its
+"how to" tick.
 
 Two prerequisites, both of which fail quietly: the button must be **completely set up in the Shelly
 phone app** (an unfinished one usually refuses outright — `auth failed with status 0x05` in the rPi
 log), and the rPi must be **ticked and saved**, because an rPi that was never told about the device
 cannot hear the hold at all.
+
+**Where the keys live.** BlueZ keeps them on the rPi in `/var/lib/bluetooth/<RADIO mac>/<BUTTON
+mac>/info`, root-only — one directory per radio, because a bond belongs to **one adapter** and the
+button refuses a key offered from any other adapter address. That is the trap worth knowing: if the
+BLEconnect role moves to a different dongle, the pairing is perfectly intact in a directory nobody
+reads, the link test says "no pairing", and the beep never works. The rPi says so at startup when it
+finds keys on a radio it is not using; the way out is to **pin BLEconnect to the radio that holds the
+keys** (see the radio-roles section) or to pair again on the radio in use now. Keys cannot be copied
+between radios.
+
+The plugin keeps a **copy of those key files** in `shellyBonds.json` in its preferences folder, per
+button and per radio, and offers them back to the rPi that saved them — so a replaced SD card does
+not mean walking round the house holding every button again. An **unpair** drops the stored copy too,
+otherwise the next config push would hand the keys straight back.
 
 The dialog also has **test this rPi's link** (silent — tells "no keys" from "good link" from a
 one-sided pairing) and **unpair**, which is the way out of a pairing gone stale after a factory
@@ -647,6 +679,13 @@ Under **"Print various info to logfile.."**:
   is itself the thing worth seeing.
 - **GPIO pin usage of all rPis** — which device uses which pin, for what, and which pins two
   devices both claim.
+- **Shelly BLU pairings (bonds)** — one block per button: which rPis hold keys for it *right now*,
+  what the `bondedToRPI` state says (the part that survives a plugin restart — the two disagreeing
+  is itself the answer to most pairing puzzles), and every saved key backup with the **radio** it
+  came from, resolved to which dongle of which rPi that is today. Keys saved for a button that no
+  longer has an Indigo device are listed too. The keys themselves are not printed — they are
+  credentials and this log gets pasted into forum posts; the report ends with the path of the json
+  that holds them and the root-only commands to read the originals on the rPi.
 
 Every program on an rPi logs its version at startup, with the versions of the shared modules it
 loaded — `version: display.py v1.0`, and on master also `[utils 1.1, hciRawSocket 1.1,

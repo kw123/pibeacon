@@ -1335,16 +1335,29 @@ class Plugin(indigo.PluginBase):
 			# RPi decide" while a pin is in fact still in force - the exact kind of message that
 			# makes this dialog untrustworthy. Seeded onto the radio that holds that slot TODAY,
 			# which is the same radio the parameters build applies it to, so the dialog and the
-			# rPi agree. Saving the dialog then writes the mac-keyed prop and the slot-keyed one
-			# is ignored from then on.
+			# rPi agree.
+			# AND THE SLOT-KEYED PROP DIES HERE, in the same pass. indigo builds this dialog's
+			# values FROM THE PROPS and writes the WHOLE dict back when the dialog is saved, so a
+			# prop whose field no longer exists rides along and is written again on every save -
+			# which is how a leftover survived the very save that was meant to retire it.
+			# makeParametersFile deletes them on a parameters build, the next save of this dialog
+			# put them straight back, and so the plugin announced dropping the same pin for ever
+			# (rPi#2, 2026-12-04). Taken out of the VALUES, not out of the props: the save that
+			# writes the mac-keyed pin above is then also the save that retires the old one, and a
+			# cancelled dialog changes nothing, leaving it to the parameters build as before.
+			# ONLY FOR A SLOT WHOSE RADIO THIS rPi HAS REPORTED: without a mac there is nothing to
+			# carry the pin over to, so dropping it would simply lose it - which is also exactly
+			# the case makeParametersFile refuses to migrate.
 			try:
 				for _n in range(8):
 					_st = self.hciStateParts(dev.states.get('hci' + str(_n), ''))
 					if len(_st["mac"]) != 17:						continue
+					_sl  = "hciRole_hci" + str(_n)
 					_fld = "hciRole_" + _st["mac"].upper().replace(":", "")
-					if f"{theDictList[0].get(_fld,'')}".strip() not in ("", "auto"):	continue
-					_old = f"{props.get('hciRole_hci' + str(_n), '')}".strip()
-					if _old not in ("", "auto"):	theDictList[0][_fld] = _old
+					_old = f"{props.get(_sl, '')}".strip()
+					if _old not in ("", "auto") and f"{theDictList[0].get(_fld,'')}".strip() in ("", "auto"):
+						theDictList[0][_fld] = _old		# the pin itself moves to its radio
+					if _sl in theDictList[0]:			del theDictList[0][_sl]
 			except Exception:
 				self.indiLOG.log(40,"", exc_info=True)
 
@@ -1720,6 +1733,19 @@ class Plugin(indigo.PluginBase):
 			# that radio does every job.
 			if len(channels) > 1:
 				opts.append('\t\t\t\t\t<Option value="bleconnect">BLEconnect + iphone</Option>')
+			# THE BROADCAST WAS THE ONE ROLE THAT COULD NOT BE PINNED, and the rPi log asks for it by
+			# name: "pin it in the device dialog if it really should move" / "to keep the old identity
+			# instead, pin ..". The menu offered scanner, BLEconnect and ignore, so that advice could
+			# not be followed. This mac is the rPi's IDENTITY - piMAC in every message, what the other
+			# rPis hear for online detection and what links this device - so it is also the only way to
+			# say "this rPi IS this mac" and have it survive dongles coming and going.
+			# ON ANY RADIO, and not excluded by another role: one advertisement every 8-10 s costs its
+			# radio nothing, which is why the automatic pick puts it on the internal alongside connect.
+			# The one cost is on the SCANNER - a legacy advertising command locks that controller out of
+			# extended (BLE5) mode, so pinning it there turns BLE5 off, with a warning in the rPi log.
+			# With a single radio there is nothing to choose: that radio does every job.
+			if len(channels) > 1:
+				opts.append('\t\t\t\t\t<Option value="broadcast">iBeacon broadcast - the identity mac of this rPi (piMAC)</Option>')
 			# "ignore" on every channel - a radio can be broken, reserved for something else, or simply
 			# in the way. Offered last because it is the destructive choice. Never offered when it is
 			# the ONLY radio: ignoring that one leaves the rpi with no bluetooth at all.
@@ -19210,6 +19236,125 @@ class Plugin(indigo.PluginBase):
 
 
 	####-------------------------------------------------------------------------####
+	def printShellyBonds(self):
+		"""Everything known about the shelly BLU pairings, in one report.
+
+		FOUR THINGS IN ONE PLACE, because a pairing that does not work is nearly always one of them
+		disagreeing with the others: which rPis report holding keys right NOW, what the device state
+		says (that is the part that survives a plugin restart), which keys this plugin has saved as a
+		backup, and WHICH RADIO each one sits on. bluez stores a bond per ADAPTER, in
+		/var/lib/bluetooth/<radio mac>/<shelly mac>/info, and the shelly refuses a key offered from
+		any other adapter address - so a pairing can be perfectly intact and still unusable, simply
+		because the connect role moved to another dongle.
+		THE KEYS THEMSELVES ARE NOT PRINTED, only which key sections exist: they are credentials, this
+		log gets pasted into forum posts, and the full info file is in the json named at the end.
+
+		Inputs:
+		    none
+		Outputs:
+		    None: writes the report to the indigo log
+		"""
+		try:
+			_store = self.readShellyBondBackup()
+
+			# ---- WHICH RADIO BELONGS TO WHOM: adapter mac -> rPi, slot, dongle, what it is doing ----
+			# a bare adapter mac in the backup says nothing to a reader, and the whole point of the
+			# report is to make "the keys are on the wrong radio" visible at a glance.
+			_radio = {}
+			for _piU in self.RPI:
+				try:
+					_id = int(self.RPI[_piU].get("piDevId", 0))
+					if _id <= 0:	continue
+					_pd = indigo.devices[_id]
+					for _n in range(8):
+						_st = self.hciStateParts(_pd.states.get("hci" + str(_n), ""))
+						if len(_st["mac"]) != 17:	continue
+						_radio[_st["mac"].upper()] = (f"{_piU}", f"hci{_n}",
+													f"{_st['name'] or _st['usbId']} {_st['bus']}".strip(), f"{_st['fun']}")
+				except Exception:	continue
+
+			def _radioTxt(_mac):
+				_r = _radio.get(f"{_mac}".upper())
+				if _r is None:	return f"{_mac} (no rPi reports this radio now)"
+				return (f"{_mac} ({_r[2]}, now {_r[1]} of rPi#{_r[0]}"
+						+ (f", doing {_r[3]}" if f"{_r[3]}" not in ("", "-", "none") else "") + ")")
+
+			_devs = []
+			for _d in indigo.devices.iter(self.pluginId):
+				try:
+					if _d.deviceTypeId == "BLEShellyButton":	_devs.append(_d)
+				except Exception:	continue
+
+			_out  = ["shelly BLU pairings (bonds) - one block per button device:"]
+			_seen = set()
+			for _d in sorted(_devs, key=lambda x: f"{x.name}"):
+				_mac = f"{_d.address}".strip().upper()
+				_seen.add(_mac)
+				_now = sorted(self.shellyBondedSetForDev(_d), key=lambda x: int(x) if f"{x}".isdigit() else 999)
+				_sta = f"{_d.states.get('bondedToRPI','')}".strip()
+				_out.append("")
+				_out.append(f"  {_mac}  {_d.name}")
+				_out.append(f"      paired rPis:            {','.join(_now) if _now else 'NONE - no rPi holds keys for it'}")
+				# the two lines disagree for the first seconds after a plugin start, and permanently when
+				# an rPi has lost its keys - worth saying which of the two is which rather than hiding it
+				if _sta != ",".join(_now):
+					_out.append(f"      state bondedToRPI:      {_sta if _sta else '(empty)'}"
+								"   <- differs: the state is what survived the last plugin start, the line above is what the rPis report in THIS run")
+				if _mac not in _store:
+					_out.append("      key backup:             none stored - nothing could be restored onto a replacement sd card")
+				for _ad in sorted(_store.get(_mac, {})):
+					_e = _store[_mac][_ad]
+					_k = ", ".join(_t.strip("[]") for _t in _GlobalConst_shellyBondKeyTags if _t in f"{_e.get('info','')}")
+					_out.append(f"      key backup:             saved {_e.get('savedAt','?')} by rPi#{_e.get('piU','?')} from radio {_radioTxt(_ad)}")
+					_out.append(f"                              key sections in it: {_k if _k else 'NONE'}")
+
+			# ---- KEYS FOR SOMETHING THAT IS NOT AN INDIGO DEVICE ANY MORE ----
+			# a deleted or replaced button leaves its keys behind in the backup, and one of the shelly's
+			# own bond slots stays used until it is factory reset - so these are worth seeing too.
+			_orphan = [_m for _m in _store if _m not in _seen]
+			if _orphan:
+				_out.append("")
+				_out.append("  saved keys with no piBeacon device (deleted or renumbered button):")
+				for _m in sorted(_orphan):
+					for _ad in sorted(_store[_m]):
+						_e = _store[_m][_ad]
+						_out.append(f"      {_m}  saved {_e.get('savedAt','?')} by rPi#{_e.get('piU','?')} from radio {_radioTxt(_ad)}")
+
+			_out.append("")
+			_out.append(f"  this plugin's copy of the keys: {self.shellyBondBackupFile()}")
+			_out.append( "  ON THE rPi bluez holds the real thing, root only:  /var/lib/bluetooth/<RADIO mac>/<SHELLY mac>/info")
+			# sudo sh -c, NOT a plain sudo: /var/lib/bluetooth is mode 700 root, so the * is expanded by
+			# the USER's shell before sudo ever runs and matches nothing - "No such file or directory" on
+			# an rPi that holds the keys perfectly well. The shell doing the globbing has to be root.
+			_out.append( "      sudo sh -c 'ls -1R /var/lib/bluetooth'                     ... all radios and the devices each one holds")
+			_out.append( "      sudo sh -c \"grep -lE '\\[LongTermKey\\]|\\[PeripheralLongTermKey\\]|\\[SlaveLongTermKey\\]' /var/lib/bluetooth/*/*/info\"")
+			_out.append( "      the dir is mode 700 root: with a plain 'sudo ls /var/lib/bluetooth/*/' the * is expanded by YOUR shell,")
+			_out.append( "      which may not read it, and the command fails with 'No such file or directory' although the keys are there.")
+			_out.append( "  A BOND BELONGS TO ONE RADIO: the shelly refuses a key offered from a different adapter address. If the connect")
+			_out.append( "  role has moved to another dongle, the pairing is intact but unusable - pin BLEconnect back to that radio in the")
+			_out.append( "  rPi device edit, or pair again on the radio in use now. The keys cannot be copied between radios.")
+			_out.append( "  the keys themselves are not printed here - they are credentials and this log gets shared; they are in the json above.")
+			self.indiLOG.log(20, "\n".join(_out))
+		except Exception:
+			self.indiLOG.log(40,"", exc_info=True)
+
+
+	####-------------------------------------------------------------------------####
+	def printShellyBondsCALLBACKmenu(self, valuesDict=None, typeId=None, devId=None):
+		"""Menu callback that prints the shelly BLU pairing report to the log.
+
+		Inputs:
+		    valuesDict (dict or None): Menu values dictionary, passed through unchanged
+		    typeId (str or None): Menu/device type identifier (unused)
+		    devId (int or None): Device ID (unused)
+		Outputs:
+		    dict or None: The unchanged valuesDict
+		"""
+		self.printShellyBonds()
+		return valuesDict
+
+
+	####-------------------------------------------------------------------------####
 	def setShellyBondedForRPI(self, mac, pi, bonded, dev=None):
 		"""Records that rPi `pi` does or does not hold a pairing with this shelly, and writes the
 		bondedToRPI state.
@@ -19240,6 +19385,14 @@ class Plugin(indigo.PluginBase):
 			piU = f"{pi}"
 			if not hasattr(self, "shellyBondedPi"): self.shellyBondedPi = {}
 			if dev is None:	dev = self.shellyDevForMac(MAC)
+
+			# A DEVICE THAT IS NOT A BUTTON CANNOT BE PAIRED and has no bondedToRPI state - a
+			# door/window or motion sensor, or a beacon twin, handed in by a caller. Look for the
+			# button of this mac instead; when there is none there is nothing to record, and
+			# writing it anyway only produces "key: bondedToRPI not in states" on every message.
+			if dev is not None and dev.deviceTypeId != "BLEShellyButton":
+				dev = self.shellyDevForMac(MAC)
+				if dev is None:	return False
 
 			# SEED FROM THE STATE, NOT FROM AN EMPTY DICT. shellyBondedPi lives in memory only, so
 			# after a plugin reload it knows nothing - while bondedToRPI in the device SURVIVED.
@@ -19305,7 +19458,14 @@ class Plugin(indigo.PluginBase):
 
 			# WHICH rpis ARE PAIRED TO THIS SHELLY - see setShellyBondedForRPI. Every message
 			# carries the sending rpi's own answer, which keeps the set honest without any polling.
-			if "shellyBonded" in data:
+			# ONLY THE BUTTON: it is the only shelly BLU here with something to write to (the
+			# buzzer), so it is the only one that is ever paired and the only device type that has
+			# a bondedToRPI state. This method serves door/window, motion and WS90 devices too, and
+			# the rPi sends its shellyBonded answer for all of them - so a door sensor landed here
+			# and EVERY frame tried to write a state that device type does not have, filling the
+			# log with "executeUpdateStatesDict2: key: bondedToRPI not in states for dev:
+			# b-BLEShellyDoor-..". Nothing was wrong with the door; it simply cannot be paired.
+			if "shellyBonded" in data and dev.deviceTypeId == "BLEShellyButton":
 				self.setShellyBondedForRPI(data.get("mac",""), pi, f"{data['shellyBonded']}" == "yes", dev=dev)
 
 			# ---- WHICH OF THE FOUR BUTTONS ----------------------------------------------------
@@ -19316,7 +19476,33 @@ class Plugin(indigo.PluginBase):
 			# The CODE still drives status / currentEventType / onOffState exactly as it did for a
 			# 1-button device, so nothing existing changes - "button" simply becomes the first
 			# button that actually fired instead of always being the only one.
-			if "button" in data:
+			# A SERVICE BUTTON IS NOT AN EVENT, AND ONLY TWO DEVICE TYPES GET IN HERE BECAUSE OF
+			# IT. This method serves the door/window sensor and the WS90 weather station as well,
+			# and both have a button of their own that they broadcast as BTHome object 3A exactly
+			# like a BLU button does: the station's CAL button (1 click = BLE pairing, 2 = zigbee,
+			# 3 = LED, hold = calibration) and the pairing/reset button under the cover of the
+			# door sensor. Neither is an event an indigo trigger wants, and letting such a frame
+			# in here did real damage, not just log noise:
+			#  - the station has none of the event states this branch writes, so
+			#    dev.states["currentEvent"] threw and aborted the whole reading;
+			#  - buttonNumber and buttonsPressed are declared for the BUTTON device type alone,
+			#    and addToStatesUpdateDict - unlike setStatusCol - does not skip a state the
+			#    device has not got, so a door sensor logged "executeUpdateStatesDict2: key:
+			#    buttonNumber not in states for dev:b-BLEShellyDoor-.." per press and sent
+			#    indigo off to repopulate its state list;
+			#  - WORST, THE DOOR EVENT WENT MISSING. BTHome sends its objects in numerical
+			#    order, so the frame carrying the press (3A) carries the window state (2D) as
+			#    well - and this is the head of an if/elif chain, so the isOpen branch below
+			#    never ran for that frame. The press instead wrote status and onOffState True
+			#    for two seconds, and on a door sensor onOffState IS "open": one touch of the
+			#    service button read as the door opening and closing again, while the real
+			#    open or close sitting in the same frame was dropped.
+			# THE MOTION SENSOR STAYS IN, deliberately: its device dialog says "reacts to Motion
+			# and button press .. onOffState will be True/On for 2 secs", so a press there is
+			# documented behaviour somebody may have built a trigger on, and motion and press mean
+			# the same two seconds of onOffState anyway. Nothing is lost on the two that are out:
+			# beaconloop logs every shelly button event on the rPi, service buttons included.
+			if "button" in data and dev.deviceTypeId in ("BLEShellyButton", "BLEShellyMotion"):
 				_pressed = []
 				for _bn, _key in ((1,"button"), (2,"button2"), (3,"button3"), (4,"button4")):
 					_bv = f"{data.get(_key,'None')}"
@@ -19327,8 +19513,11 @@ class Plugin(indigo.PluginBase):
 					# both of these KEEP their value after the press, like currentEventType and
 					# unlike onOffState/status - a trigger reads them in the same instant as
 					# onOffState, and afterwards they are the record of which button it was.
-					self.addToStatesUpdateDict(dev.id, "buttonNumber",   _pressed[0][0])
-					self.addToStatesUpdateDict(dev.id, "buttonsPressed", ",".join(f"{_n}" for _n,_v in _pressed))
+					# tested one by one, for the same reason currentEventType is tested below: a button
+					# device created before these two states existed has not got them until its state
+					# list is rebuilt, and writing one it has not got is the log line above again.
+					if "buttonNumber"   in dev.states:	self.addToStatesUpdateDict(dev.id, "buttonNumber",   _pressed[0][0])
+					if "buttonsPressed" in dev.states:	self.addToStatesUpdateDict(dev.id, "buttonsPressed", ",".join(f"{_n}" for _n,_v in _pressed))
 
 				if data["button"] == "None":
 					if dev.states["onOffState"]:
@@ -19396,6 +19585,95 @@ class Plugin(indigo.PluginBase):
 			if "rotation" in data:
 						self.addToStatesUpdateDict(dev.id, "rotation",  				data["rotation"] )
 
+
+			# ---- WEATHER STATION VALUES (ecowitt WS90 powered by shelly, SBWS-90CM) ----------
+			# temp / hum / press / Illuminance / batteryLevel are written by the generic BLE
+			# sensor code that runs before this method and that every sensor here shares. THE
+			# REST WAS WRITTEN BY NOTHING: no other device sends them, so the station's own
+			# states - wind, gust, direction, rain, UV, dew point, capacitor - were declared,
+			# decoded on the rPi, sent, and then dropped on the floor on arrival.
+			# The keys are the BTHome names the decoder produces (shellyTagToProperty in
+			# beaconloop), so there is no translation table to keep in step with it.
+			# setStatusCol, not addToStatesUpdateDict: it returns at once for a state the device
+			# does not have, so a station created before one of these states existed cannot throw.
+			if dev.deviceTypeId == "BLEShellyWS90":
+
+				# BTHome HAS NO WIND AND NO GUST. Both are object 44 "speed", sent TWICE in the
+				# same frame, and nothing but the ORDER tells them apart; the vendor doc lists
+				# wind first and gust second (shelly-api-docs, Ecowitt WS90, packet type 1) and
+				# the decoder numbers repeated names, so speed is the wind and speed2 the gust.
+				# If a station ever turns out to send them the other way round, this pairing is
+				# the single place to swap.
+				# SHOWN IN THE UNIT FROM THE PLUGIN CONFIG - the station sends m/s. convSpeed is
+				# the one place that table lives; the distance sensors use it too.
+				for _k, _what in (("speed", "wind"), ("speed2", "gust")):
+					if _k in data:
+						try:
+							_v, _wu, _wdp = self.convSpeed(data[_k])
+							self.setStatusCol(dev, _k, _v, f"{_what} {_v}[{_wu}]", whichKeysToDisplay, "", "", decimalPlaces=_wdp)
+						except Exception:
+							self.indiLOG.log(40, f"bad {_k} value:{data.get(_k,'?')}", exc_info=True)
+
+				if "direction" in data:
+					try:
+						_v = round(float(data["direction"]), 1)
+						self.setStatusCol(dev, "direction", _v, f"{_v}[deg]", whichKeysToDisplay, "", "", decimalPlaces=1)
+					except Exception:
+						self.indiLOG.log(40, f"bad direction value:{data.get('direction','?')}", exc_info=True)
+
+				if "UVindex" in data:
+					try:
+						_v = round(float(data["UVindex"]), 1)
+						self.setStatusCol(dev, "UVindex", _v, f"UV {_v}", whichKeysToDisplay, "", "", decimalPlaces=1)
+					except Exception:
+						self.indiLOG.log(40, f"bad UVindex value:{data.get('UVindex','?')}", exc_info=True)
+
+				# THE DEW POINT IS A TEMPERATURE and goes through convTemp like every other one,
+				# so a plugin set to Fahrenheit does not end up with this one state in Celsius.
+				if "dewpoint" in data:
+					try:
+						_v, _ui, _dp, _fmt = self.convTemp(data["dewpoint"])
+						self.setStatusCol(dev, "dewpoint", _v, _ui, whichKeysToDisplay, "", "", decimalPlaces=_dp)
+					except Exception:
+						self.indiLOG.log(40, f"bad dewpoint value:{data.get('dewpoint','?')}", exc_info=True)
+
+				# THE RAIN TOTAL, in mm from the station, converted with the same rainUnits idiom
+				# as the RG11 rain sensor. rainDigits+1, like the rain RATE there rather than its
+				# total: this station steps in 0.1 mm, and the default of 0 digits would round
+				# every reading to a whole mm and leave the state looking stuck.
+				if "precipitation" in data:
+					try:
+						if	 self.rainUnits == "inch":	_rm, _ru = 1/25.4,	"in"
+						elif self.rainUnits == "cm":	_rm, _ru = 0.1,		"cm"
+						else:							_rm, _ru = 1.0,		"mm"
+						_v = round(float(data["precipitation"]) * _rm, self.rainDigits+1)
+						self.setStatusCol(dev, "precipitation", _v, f"{_v}[{_ru}]", whichKeysToDisplay, "", "", decimalPlaces=self.rainDigits+1)
+					except Exception:
+						self.indiLOG.log(40, f"bad precipitation value:{data.get('precipitation','?')}", exc_info=True)
+
+				# THE SUPERCAP the solar panel charges - see capVoltage in piBeaconConstants.
+				if "voltage" in data:
+					try:
+						_v = round(float(data["voltage"]), 3)
+						self.setStatusCol(dev, "voltage", _v, f"{_v}[V]", whichKeysToDisplay, "", "", decimalPlaces=3)
+					except Exception:
+						self.indiLOG.log(40, f"bad voltage value:{data.get('voltage','?')}", exc_info=True)
+
+				# IS IT RAINING RIGHT NOW - object 20, dry / wet - DRIVES onOffState, which is why
+				# this device has the on/off text and colour settings in its dialog: it is the one
+				# yes/no a weather station has, and an indigo trigger needs a boolean to fire on.
+				# The mm total above only ever goes up and cannot answer it. NO "status" STATE is
+				# written here: a WS90 has neither status nor sensorValue, and writing one would
+				# be the "key: .. not in states" log spam all over again.
+				if "moistureDetected" in data:
+					# decimalPlaces="" : a word, not a number - setStatusCol then skips the
+					# min/max and trend machinery, and it still writes the state only when the
+					# value actually changed, which on a dry day is once and not every 9 seconds.
+					self.setStatusCol(dev, "moistureDetected", data["moistureDetected"], f"{data['moistureDetected']}", whichKeysToDisplay, "", "", decimalPlaces="")
+					_wet = f"{data['moistureDetected']}" == "wet"
+					if dev.states.get("onOffState", False) != _wet:
+						self.addToStatesUpdateDict(dev.id, "onOffState", _wet)
+						self.setStateImage(dev, onOffScheme, _wet)
 
 
 		except Exception:
@@ -20873,39 +21151,12 @@ class Plugin(indigo.PluginBase):
 
 				if "speed" in data:
 					try:
-						speed = float(data["speed"]) / max(self.speedUnits*100., 0.01)	 # comes in cm/sec
-						units = self.speedUnits
-						sp = f"{speed}"
-						ud = "[]"
-						if units == 0.01:
-							ud = " [cm/s]"
-							sp = f"{speed:.1f}"
-							decimalPlaces = 1
-						elif units == 1.0:
-							ud = " [m/s]"
-							sp = f"{speed:.2f}"
-							decimalPlaces = 2
-						elif units == 0.0254:
-							ud = ' [i/s]'
-							sp = f"{speed:.1f}"
-							decimalPlaces = 1
-						elif units == 0.348:
-							ud = " [f/s]"
-							sp = f"{speed:.2f}"
-							decimalPlaces = 2
-						elif units == 0.9144:
-							ud = " [y/s]"
-							sp = f"{speed:.2f}"
-							decimalPlaces = 2
-						elif units == 3.6:
-							ud = " [kmh]"
-							sp = f"{speed:.3f}"
-							decimalPlaces = 2
-						elif units == 2.2369356:
-							ud = " [mph]"
-							sp = f"{speed:.3f}"
-							decimalPlaces = 2
-						self.setStatusCol(dev, "speed", speed, sp+ud, whichKeysToDisplay, "","", decimalPlaces = decimalPlaces)
+						# THE SENSOR SENDS cm/s, convSpeed takes m/s - hence the /100. The chain
+						# of elifs this replaces divided by speedUnits*100 for every unit, which
+						# is only right for the length ones: with km/h selected 10 m/s came out
+						# as 0.1 and with mph as 0.045. See convSpeed for the whole table.
+						speed, ud, decimalPlaces = self.convSpeed(float(data["speed"]) / 100.)
+						self.setStatusCol(dev, "speed", speed, f"{speed:.{decimalPlaces}f} [{ud}]", whichKeysToDisplay, "","", decimalPlaces = decimalPlaces)
 					except Exception:
 						self.indiLOG.log(40,"", exc_info=True)
 
@@ -29140,6 +29391,7 @@ class Plugin(indigo.PluginBase):
 												and all(_c in "0123456789abcdefABCDEF" for _c in f"{_k}"[len("hciRole_"):])
 												for _k in props)
 							_legacy = {}
+							_dead   = []
 							for _k in props:
 								if not f"{_k}".startswith("hciRole_"):		continue
 								_key = f"{_k}"[len("hciRole_"):].strip()
@@ -29148,16 +29400,65 @@ class Plugin(indigo.PluginBase):
 								if len(_key) == 12 and all(_c in "0123456789abcdefABCDEF" for _c in _key):
 									_pins[":".join(_key.upper()[_i:_i+2] for _i in range(0,12,2))] = _val
 								elif _newScheme:
-									continue						# superseded - see above
+									_dead.append(f"{_k}")			# superseded - see above, and deleted below
+									continue
 								elif _key in _macOf:
 									_legacy[_macOf[_key]] = (_key, _val)
 								else:
 									_pins[_key] = _val			# no mac for that slot yet - send as is
 							_fromSlot = []
+							_newProps = {}
 							for _m in _legacy:
 								if _m in _pins:	continue		# that radio has its own pin now
 								_pins[_m] = _legacy[_m][1]
 								_fromSlot.append(_legacy[_m][0])
+								_newProps["hciRole_" + _m.replace(":","").upper()] = _legacy[_m][1]
+							# WRITE THE TRANSLATION DOWN - ONE notice, not one on every plugin start. Resolving a
+							# slot-keyed pin against the radios this rpi reports now is ALREADY what decides which
+							# radio gets the role, so storing that answer as a mac-keyed prop changes nothing about
+							# behaviour - it only stops the plugin re-deriving and re-announcing the same thing for
+							# ever. The old line asked the user to open the dialog and save it once, which is exactly
+							# the write done here, and the memo that suppressed the repeat lives in memory only, so
+							# every restart said it again. The leftovers of an already-saved dialog go too: no field
+							# writes a slot-keyed prop any more, so nothing else could ever clear them.
+							# ALL OR NOTHING. One mac-keyed prop of any value means "this dialog has been saved under
+							# the new scheme" to the reader above, and from that moment EVERY slot-keyed prop is
+							# ignored - so migrating some of them would silently retire the ones left behind. A slot
+							# whose radio this rpi has never reported cannot be migrated (there is no mac to store it
+							# under), so while there is one, nothing is stored: that pin keeps being sent by hci name
+							# and the whole set is migrated on a later pass, once the rpi has reported its radios.
+							_stored  = False
+							_canSave = not any(":" not in f"{_k2}" for _k2 in _pins)
+							_drop    = (["hciRole_" + _s for _s in _fromSlot] + _dead) if _canSave else _dead
+							if not _canSave:	_newProps = {}
+							# WHAT ACTUALLY HAPPENED, not what was asked for. This write kept coming undone -
+							# the device dialog wrote the old properties straight back on every save (see
+							# getDeviceConfigUiValues) - and a line that announces a cleanup which did not
+							# happen is worse than no line at all: it was reported as done on every plugin
+							# start for the same pin. So the props are READ BACK and only what is really gone
+							# is reported as dropped. indigo hands out a COPY of the properties, so piDev
+							# still holds the old set after the write and the device has to be fetched again.
+							_deadGone = []
+							_stuck    = []
+							if piDeviceExist and (_newProps or _drop):
+								try:
+									_p = dict(piDev.pluginProps)
+									for _k2 in _drop:	_p.pop(_k2, None)
+									_p.update(_newProps)
+									piDev.replacePluginPropsOnServer(_p)
+									_after    = indigo.devices[piID].pluginProps
+									_deadGone = [_k2 for _k2 in _dead if _k2 not in _after]
+									_stuck    = [_k2 for _k2 in _drop if _k2 in _after]
+									_stored   = bool(_newProps) and all(f"{_after.get(_k2,'')}" == f"{_newProps[_k2]}" for _k2 in _newProps)
+									if _stuck:
+										# NOT in the indigo log: nothing is wrong with the rpi and there is nothing for
+										# the user to do - the pins listed above are the ones in force and a leftover is
+										# ignored either way. It does mean something is writing these back, so it is
+										# worth having in the plugin's own log file.
+										self.indiLOG.log(10, f"makeParametersFile: rPi#{piU}: {', '.join(sorted(_stuck))} could not be deleted -"
+											" indigo still returns it after the write, so something writes it back. It stays ignored.")
+								except Exception:
+									self.indiLOG.log(40, f"makeParametersFile: rPi#{piU} could not store the migrated hciRole pins", exc_info=True)
 							# ONE LINE PER rPi, ONCE PER CHANGE - and it was neither. Written per pin
 							# and memoed per pin under ONE key per rpi, so with three pins each pass
 							# overwrote the memo, the next parameters build matched nothing and logged
@@ -29168,30 +29469,82 @@ class Plugin(indigo.PluginBase):
 							# not fail with an AttributeError if it ever runs before that
 							_sent = getattr(self, "lastHciPinsSent", None)
 							if _sent is None:	_sent = self.lastHciPinsSent = {}
-							if _pins and f"{_pins}|{sorted(_fromSlot)}" != f"{_sent.get(piU, '')}":
-								_sent[piU] = f"{_pins}|{sorted(_fromSlot)}"
+							# BUILT FIRST, DECIDED AFTERWARDS. The old guard tested the pins alone before
+							# building anything, so a dongle that disappeared mid-run - pins unchanged, one of
+							# them now pointing at nothing - was never noticed. The whole picture is assembled
+							# every time now and the signature below decides who gets told.
+							if _pins:
 								# IN WORDS, NOT AS A DICT. "{'B0:82:E2:1F:77:37': 'scanBLE45'}" made
 								# the reader translate the mode and guess which radio that mac is.
 								_byMac = {}
 								for _h, _m in _macOf.items():	_byMac[_m] = _h
-								_lines = []
+								_lines      = []
+								_absent     = []	# pinned by mac, but that radio is not on this rPi now
+								_unresolved = []	# an old slot-keyed pin whose radio this rPi has not reported
 								for _k in sorted(_pins):
 									_where = _byMac.get(f"{_k}".upper(), "")
 									_what  = ""
 									if _where != "" and piDeviceExist:
 										_st = self.hciStateParts(piDev.states.get(_where,''))
 										_what = f"{_st['name'] or _st['usbId']} {_st['bus']}, ".strip(" ,") + ", "
-									_lines.append(f"    {_k} ({_what}" + (f"now {_where})" if _where else "named by slot, radios not reported yet)")
-												+ f" -> {self.hciRoleWords(_pins[_k])}")
+									# THREE SITUATIONS, AND ONLY THE FIRST IS FINE. A mac-keyed pin whose radio is
+									# missing used to read "named by slot, radios not reported yet" - the wrong story
+									# told about the one case that needs action: that pin does nothing at all while
+									# the dongle is away, and the role is being picked automatically behind it.
+									if _where != "":
+										_lines.append(f"    {_k} ({_what}now {_where}) -> {self.hciRoleWords(_pins[_k])}")
+									elif ":" in f"{_k}":
+										_absent.append(f"{_k}")
+										_lines.append(f"    {_k} (NOT PRESENT on this rPi now) -> {self.hciRoleWords(_pins[_k])}   <- this pin does nothing")
+									else:
+										_unresolved.append(f"{_k}")
+										_lines.append(f"    {_k} (named by slot, radios not reported yet) -> {self.hciRoleWords(_pins[_k])}")
 								_note = ""
 								if _fromSlot:
 									_many = len(_fromSlot) > 1
 									_note = (f"\n    the pin{'s' if _many else ''} stored as {', '.join(sorted(_fromSlot))} came from an older plugin"
-										" version, which recorded the SLOT rather than the radio - applied above to whatever holds that slot now."
-										f" If {'one of them is' if _many else 'that is'} not the radio you picked, open this rPi's device, set it to"
-										" 'let the RPi decide' and pin the row you want; saving the dialog once stores every pin per radio and"
-										" retires the old ones.")
-								self.indiLOG.log(20, f"rPi#{piU}: radio role pins:\n" + "\n".join(_lines) + _note)
+										" version, which recorded the SLOT rather than the radio - resolved above against the radios this rPi"
+										" reports now.")
+									if _stored:
+										_note += (f" That answer is now STORED PER RADIO, so the old entr{'ies are' if _many else 'y is'} gone and this"
+											f" is the last time you see this. If {'one of them is' if _many else 'that is'} not the radio you wanted,"
+											" open this rPi's device and pin the row you want.")
+									else:
+										_note += (" It cannot be stored per radio yet - another pin names a slot whose radio this rPi has not"
+											" reported, and migrating only some of them would silently retire that one. It will be stored once"
+											" every pinned radio has reported.")
+								# ONLY WHAT IS REALLY GONE, and named: this says the cleanup happened, so it has to be
+								# true and final. A leftover that could not be deleted is in the plugin log file instead.
+								if _deadGone:
+									_note += (f"\n    dropped {len(_deadGone)} leftover slot-keyed pin{'s' if len(_deadGone) > 1 else ''} from an older plugin"
+										f" version ({', '.join(sorted(_deadGone))}). {'It was' if len(_deadGone) == 1 else 'They were'} already being"
+										" ignored - this dialog has been saved since the pins became per-radio - but no field writes them any"
+										" more, so nothing else could have cleared them.")
+								if _absent:
+									_note += (f"\n    {', '.join(sorted(_absent))} {'is' if len(_absent) == 1 else 'are'} not plugged in or not up, so"
+										f" that role is being picked automatically instead. Plug the dongle back in, or pin the row you want in"
+										f" this rPi's device dialog.")
+								# WHAT WAS LAST SAID, ACROSS RESTARTS. The in-memory memo cannot do that job: a reload
+								# builds a new plugin object, so every pinned rPi was announced again on every start
+								# although nothing had changed. The signature covers the pins AND the problems, so a
+								# dongle that goes missing is still reported the FIRST time and not at every start
+								# after it, and a pin edited back to what it was before is not reported as news.
+								_sig = f"{_pins}|{sorted(_fromSlot)}|{sorted(_deadGone)}|{sorted(_absent)}|{sorted(_unresolved)}"
+								if _sig != f"{_sent.get(piU, '')}":
+									_sent[piU] = _sig
+									_ann   = self.hciPinsAnnounced()
+									_fresh = f"{_ann.get(f'{piU}', '')}" != _sig
+									if _fresh:
+										_ann[f"{piU}"] = _sig
+										self.writeJson(_ann, fName=self.hciPinsAnnouncedFile())
+									# NOTHING IN THE INDIGO LOG WHEN THERE IS NOTHING TO DO, AND NOTHING TWICE. Which
+									# pins are in force is the answer to a question nobody asks once they are right.
+									# The indigo log only hears a pin that CANNOT be honoured (radio missing, or a
+									# slot not resolved yet), a migration, or a dropped leftover - and each of those
+									# only while it is NEWS. The full list still goes to the plugin's own log file on
+									# every change, so the set in force can be looked up after the fact.
+									self.indiLOG.log(20 if (_fresh and (_fromSlot or _deadGone or _absent or _unresolved)) else 10,
+													f"rPi#{piU}: radio role pins:\n" + "\n".join(_lines) + _note)
 						except Exception:
 							self.indiLOG.log(40,"makeParametersFile: hciRole pins", exc_info=True)
 						out["hciRolesPinned"] = _pins
@@ -29253,11 +29606,25 @@ class Plugin(indigo.PluginBase):
 						out["oneWireResetGpio"]				= props.get("oneWireResetGpio","")
 						out["oneWireGpios"]					= props.get("oneWireGpios", "4")
 						if len(out["oneWireGpios"]) < 1:	 out["oneWireGpios"] = "4"
+						# COMPARED AGAINST THE PIN NUMBERS, NOT AGAINST THE LIST ITSELF. _GlobalConst_allGPIOlist
+						# is a list of (number, label) TUPLES, so "4" was never "in" it and this fired on EVERY rPi
+						# on EVERY start: it forced oneWireGpios to 4 - silently overwriting a valid single pin like
+						# 17 - and wrote the WHOLE props dict back from a copy taken ~200 lines earlier. THAT STALE
+						# WRITE is what kept resurrecting the retired hciRole_hci1 pin deleted above: verified gone
+						# when read back, and back again by the next start, with nothing in between to blame. Only
+						# the one key is written now, onto freshly fetched props, and only when the pin is really
+						# unknown. "-1" is the "do not use" filler of the pin list, not a usable pin.
 						if out["oneWireGpios"].find(",") == -1:
-							if out["oneWireGpios"]  not in _GlobalConst_allGPIOlist:
-								props["oneWireGpios"] = "4"
+							if out["oneWireGpios"] not in [f"{_g[0]}" for _g in _GlobalConst_allGPIOlist if f"{_g[0]}" != "-1"]:
 								out["oneWireGpios"]  = "4"
-								piDev.replacePluginPropsOnServer(props)
+								if piDeviceExist:
+									try:
+										_pw = dict(piDev.pluginProps)
+										_pw["oneWireGpios"] = "4"
+										piDev.replacePluginPropsOnServer(_pw)
+										props = _pw
+									except Exception:
+										self.indiLOG.log(40,"makeParametersFile: oneWireGpios could not be corrected", exc_info=True)
 						out["startWebServerSTATUS"]			= props.get("startWebServerSTATUS","0")
 						out["startWebServerINPUT"]			= props.get("startWebServerINPUT","0")
 						out["GPIOTypeAfterBoot1"]			= props.get("GPIOTypeAfterBoot1","off")
@@ -32051,6 +32418,42 @@ configuration         - ==========  defined beacons ==============
 			return -99, "",0
 
 	####-------------------------------------------------------------------------####
+	def convSpeed(self, mps):
+		"""Converts a speed in METRES PER SECOND into the unit chosen in the plugin config.
+
+		ONE TABLE FOR EVERY SPEED IN THE PLUGIN. The distance sensors used to do this arithmetic
+		inline as speed/(speedUnits*100) on a cm/s reading: right for the LENGTH units, where the
+		config value is the metres in one unit, and wrong for km/h and mph, where it is a
+		MULTIPLIER from m/s - 10 m/s came out as 0.1 instead of 36 km/h and as 0.045 instead of
+		22.4 mph. The WS90 weather station needs the same conversion for wind and gust, so it is
+		a method rather than a second copy of the same table.
+		THE FEET ENTRY IN PluginConfig.xml IS 0.348, a typo for 0.3048. That value is the KEY an
+		existing config has stored, so it is kept and both spellings are accepted here; the factor
+		is the real 3.28084 either way.
+
+		Inputs:
+		    mps (float): speed in m/s (a string that converts to one is fine)
+		Outputs:
+		    tuple: (value in the configured unit, unit text eg "km/h", decimal places)
+		"""
+		_t = {	1.0:		(1.0,		"m/s",	2),
+				0.01:		(100.0,		"cm/s",	1),
+				0.0254:		(39.3701,	"in/s",	1),
+				0.348:		(3.28084,	"ft/s",	2),		# the typo, as stored in old configs
+				0.3048:		(3.28084,	"ft/s",	2),		# the correct value, if ever fixed
+				0.9144:		(1.09361,	"yd/s",	2),
+				3.6:		(3.6,		"km/h",	2),
+				2.2369356:	(2.2369356,	"mph",	2),
+			}
+		_f, _u, _dp = _t.get(getattr(self, "speedUnits", 1.0), (1.0, "m/s", 2))
+		try:
+			return round(float(mps) * _f, _dp), _u, _dp
+		except Exception:
+			self.indiLOG.log(40, f"convSpeed: bad speed:{mps}", exc_info=True)
+			return 0., _u, _dp
+
+
+	####-------------------------------------------------------------------------####
 	def convGas(self, GasIN, dev, props):
 		#data["GasResistance"], data["AirQuality"], data["GasBaseline"],data["SensorStatus"]
 		"""Formats gas/air-quality sensor readings (resistance, air quality, baseline, sensor status) into both integer values and human-readable display strings. Maps the air-quality percentage to a descriptive text label using a configurable threshold mapping from props, and returns blank strings if any field is missing or invalid.
@@ -34793,6 +35196,44 @@ configuration         - ==========  defined beacons ==============
 		return []
 
 
+	####-------------------------------------------------------------------------####
+	def hciPinsAnnouncedFile(self):
+		"""Where the last ANNOUNCED radio-role-pin signature per rPi is kept: one small json.
+
+		NOT in pluginPrefs. That dict is also the config dialog's valuesDict and indigo writes the
+		whole thing back whenever the dialog is saved - exactly the mechanism that kept resurrecting
+		the retired slot-keyed pins. A memo only this code reads and writes belongs in its own file,
+		where no dialog can touch it.
+		"""
+		return self.indigoPreferencesPluginDir + "hciPinsAnnounced.json"
+
+
+	####-------------------------------------------------------------------------####
+	def hciPinsAnnounced(self):
+		"""The pin signature last announced in the INDIGO log, per rPi - read once, then cached.
+
+		The whole point of persisting it is that a plugin reload must not re-announce what the user
+		has already read. Cached in memory after the first read because a parameters build is no
+		place for a file read per rPi, and written back only when something is actually new.
+
+		Outputs:
+		    dict: piU (str) -> signature (str), empty when nothing has been announced yet
+		"""
+		_out = getattr(self, "hciPinsAnnouncedCache", None)
+		if _out is not None:	return _out
+		_out = {}
+		try:
+			fn = self.hciPinsAnnouncedFile()
+			if os.path.isfile(fn):
+				with open(fn) as f:	_j = json.loads(f.read())
+				if isinstance(_j, dict):	_out = _j
+		except Exception:
+			# unreadable is not worth an error: the only consequence is one notice repeated once
+			self.indiLOG.log(10, f"hciPinsAnnounced: {self.hciPinsAnnouncedFile()} is unreadable - starting a new one", exc_info=True)
+		self.hciPinsAnnouncedCache = _out
+		return _out
+
+
 	###-------------------------------------------------------------------------####
 	def hciStateParts(self, raw):
 		"""One radio's hciN state, split into named parts - and it reads BOTH layouts.
@@ -34865,6 +35306,7 @@ configuration         - ==========  defined beacons ==============
 				"scanBLE5":   "scanner BLE5 (extended listener)",
 				"scanBLE45":  "scanner BLE4 + BLE5",
 				"bleconnect": "BLEconnect + iphone",
+				"broadcast":  "iBeacon broadcast (this rPi's identity)",
 				"ignore":     "ignore this radio",
 				"auto":       "let the rPi decide"}.get(f"{mode}", f"{mode}")
 

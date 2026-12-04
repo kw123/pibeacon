@@ -8711,20 +8711,31 @@ Accept new beacons: type shelly WS90.  This is NOT the normal ecowitt WS90: that
 868 MHz to an ecowitt gateway and an rPi cannot hear it at all. Only the shelly version, which
 sends BTHome over bluetooth, works here - look for the bluetooth/zigbee symbols on the battery
 cover. No shelly gateway is needed: the rPi reads the broadcasts directly.
-Download Shelly BLE debug from the appstore / launch / connect / set beacon on, so that it
-broadcasts regularly.
+Set BEACON MODE ON in the shelly app, so that it broadcasts regularly.
 LEAVE ITS BROADCAST ENCRYPTION OFF. Shelly BLU devices can encrypt their BTHome payload and
 there is no key support here - an encrypted station is reported in the log and nothing else.
 
-THE STATES, and the BTHome object each one comes from:
-   temp 02 / hum 03 / press 04 / dewpoint 08 / Illuminance 05 / batteryLevel 01
-   speed 44       the WIND speed, m/s
-   speed2 44      the GUST, m/s - BTHome has no separate object for it, the station simply sends
-                  "speed" twice in one frame and only the ORDER tells them apart. If the two turn
-                  out to be swapped on your station, that is the one thing to check first.
+THE STATES, and the BTHome object each one comes from (shelly-api-docs, Ecowitt WS90):
+   temp 45 / hum 2E / press 04 / dewpoint 08 / Illuminance 05 / batteryLevel 01
+   speed 44       the WIND speed
+   speed2 44      the GUST - BTHome has no separate object for it, the station simply sends
+                  "speed" twice in one frame and only the ORDER tells them apart: the doc lists
+                  the wind first and the gust second. If the two look swapped on your station,
+                  that is the one thing to check first.
    direction 5E   wind direction in degrees
-   precipitation 5F   rain total in mm
-   moistureDetected 20   rain right now: dry / wet
+   UVindex 46     the UV index
+   precipitation 5F   the rain TOTAL
+   moistureDetected 20   rain RIGHT NOW: dry / wet. This one also drives onOffState, so an indigo
+                  trigger can fire on "it started raining" - the total above only ever goes up and
+                  cannot answer that. The on/off text and colour below are for this.
+   voltage 0C     the SOLAR CAPACITOR the station runs off. batteryLevel is the AA backup behind
+                  it, so a capacitor that sags a little further every day is the warning that the
+                  panel is no longer keeping up.
+UNITS COME FROM THE PLUGIN CONFIG: wind and gust in the speed unit, the rain total in the rain
+unit, temperature and dew point in the temperature unit. The station sends m/s, mm and Celsius.
+THE CAL BUTTON IS IGNORED. The station broadcasts it like any other shelly button press, but it
+is a service button - 1 click = BLE pairing, 2 = zigbee, 3 = LED, hold = calibration - and not an
+event, so no state is written for it.
 ONE READING ARRIVES AS TWO BROADCASTS (light, rain, wind, gust, UV, direction in one, battery,
 pressure, dewpoint, humidity, temperature, rain total in the other). The rPi merges them into one
 message, so all the states update together - nothing to set up for that.
@@ -8847,10 +8858,13 @@ xx_Count_groupname_ .. Home, Away</Label>
 			<Field id="MSG" type="textfield"     defaultValue=""> <Label>message from plugin:</Label></Field>
 
 			<Field id="label0"   type="label"  alignText="left" fontColor="orange">
-				<Label> To setup one of these on Button BLE sensor types:
-Acccept new beacons type shelly BLE button
-This sensor reacts to maget close / away. The onOfState will be True while magnet is not close.
-download Shelly BLE debug from appstore/ launch/ press button/ connect/ set beacon on. That will enable regular Broadcasts used  to detet the beacon
+				<Label> To setup one of these DOOR / WINDOW sensors (SBDW-002C):
+Accept new beacons, type shelly BLU DOOR / WINDOW.
+This sensor reacts to the magnet coming close / going away. onOffState is True while the magnet is
+AWAY, ie while the door or window is OPEN. It also reports the light level and the battery.
+The sensor broadcasts its OWN BUTTON too (under the cover, for pairing / factory reset). That is
+IGNORED here - it is not a door event, and it travels in the same message as the open/close.
+Set BEACON MODE ON in the shelly app. That enables the regular broadcasts used to detect the beacon
 Currently the state rotation only works sometimes, not reliable
 
 </Label>
@@ -8973,10 +8987,10 @@ xx_Count_groupname_ .. Home, Away</Label>
 
 			<Field id="label0"   type="label"  alignText="left" fontColor="orange">
 				<Label> To setup one of these Button BLE sensor types:
-Accept new beacons, type shelly BLE button.
+Accept new beacons, type shelly BLU BUTTON.
 This sensor reacts to a single / double / triple / long press. onOffState is True/On for 2 secs after a press.
-Install the Shelly BLE debug app / launch / press the button / connect / switch beacon mode ON. That enables the
-regular broadcasts this plugin needs to see the device at all.</Label>
+Switch BEACON MODE ON in the shelly app. That enables the regular broadcasts this plugin needs to
+see the device at all.</Label>
 			</Field>
 
 			<Field id="mac" type="textfield"     defaultValue=""  >
@@ -9030,8 +9044,8 @@ TWO THINGS HAVE TO BE TRUE BEFORE ANY OF THIS:
   a) The button is COMPLETELY set up in the SHELLY APP on the phone. An rPi pairing with a button
      whose setup was never finished there will most likely just be refused, no matter how right
      everything on this side looks - so if a pairing keeps failing, check that first. (Beacon mode
-     is a separate thing and also required: that is the shelly BLE debug app, see the orange note
-     at the top of this dialog.)
+     is a separate switch in that same app and is also required - see the orange note at the top
+     of this dialog.)
   b) The rPi is TICKED IN THE rPi LIST ABOVE AND THIS EDIT HAS BEEN SAVED. The tick is only sent
      to the rPi when the dialog is saved, so ticking it and then holding the button with this
      dialog still open does nothing whatsoever - save it, close it, then hold. An rPi only decodes
@@ -9242,10 +9256,10 @@ clicks (older BLU Button 1: the 10 s hold alone). It is also the way out of a pa
 			<Field id="MSG" type="textfield"     defaultValue=""> <Label>message from plugin:</Label></Field>
 
 			<Field id="label0"   type="label"  alignText="left" fontColor="orange">
-				<Label> To setup one of these on Button BLE sensor types:
-Acccept new beacons type shelly BLE Motion
-This sensor reacts to Motion and button press. The onOfState will be True/On for 2 secs after motion/press is detected
-download Shelly BLE debug from appstore/ launch/ press button/ connect/ set beacon on. That will enable regular Broadcasts used  to detet the beacon
+				<Label> To setup one of these MOTION sensors (SBMO-003Z):
+Accept new beacons, type shelly BLU MOTION.
+This sensor reacts to Motion and button press. onOffState will be True/On for 2 secs after motion/press is detected
+Set BEACON MODE ON in the shelly app. That enables the regular broadcasts used to detect the beacon
 
 </Label>
 			</Field>

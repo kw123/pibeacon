@@ -1462,7 +1462,7 @@
    "sensorFunctions": "",
    "sequence": 0,
    "subType": {},
-   "text": "Shelly BLE button: BLU Button1 SBBT-002C and Button Tough1 SBBT-102C, use shelly BLEdebug app to set BC on",
+   "text": "Shelly BLU BUTTON 1 (SBBT-002C) and BUTTON TOUGH (SBBT-102C): single / double / triple / long press, and a buzzer that a paired rPi can beep. set BEACON MODE on in the shelly app",
    "textForMenu": "",
    "useOnlyThisTagToAcceptBeaconMsgDefault": 0
   },
@@ -1501,7 +1501,7 @@
    "sensorFunctions": "",
    "sequence": 0,
    "subType": {},
-   "text": "Shelly BLU RC Button 4 / Wall Switch 4 (SBBT-104C..): FOUR buttons, states buttonNumber + buttonsPressed. use shelly BLEdebug app to set BC on",
+   "text": "Shelly BLU RC Button 4 / Wall Switch 4 (SBBT-104C..): FOUR buttons, states buttonNumber + buttonsPressed. set BEACON MODE on in the shelly app",
    "textForMenu": "",
    "useOnlyThisTagToAcceptBeaconMsgDefault": 0
   },
@@ -1520,7 +1520,7 @@
     }
    ],
    "commands": {},
-   "comment": "NAME matcher is the PREFIX SBWS, not a full model string like the other shelly entries: the exact advertised local name of this station has not been seen here yet (the model is SBWS-90CM), and a prefix matches whatever the suffix turns out to be while still being unique to this family. CONFIRM IT from a trace (set track mac in the menu) and tighten it if wanted. dBm is -95, not the -65 the hand-held shellys use: this one sits outdoors at 20-30 m, so a close-up signal must not be the condition for accepting it.",
+   "comment": "NAME matcher is the PREFIX SBWS, not a full model string like the other shelly entries: the vendor doc gives the short device name as SBWS-90CM but the advertised local name has not been seen here yet, and a prefix matches whatever the suffix turns out to be while still being unique to this family. CONFIRM IT from a trace (set track mac in the menu) and tighten it if wanted. dBm is -95, not the -65 the hand-held shellys use: this one sits outdoors at 20-30 m, so a close-up signal must not be the condition for accepting it.",
    "correspondingShellyButtonDevice": "BLEShellyWS90",
    "correspondingSwitchbotDevice": "",
    "dBm": "-95",
@@ -1532,7 +1532,7 @@
    "sensorFunctions": "",
    "sequence": 0,
    "subType": {},
-   "text": "Ecowitt WS90 7-in-1 weather station Powered by Shelly (SBWS-90CM): BTHome over FCD2, broadcasts on a timer and splits one reading over two frames - temp, hum, pressure, dewpoint, light, UV, wind, gust, direction, rain total and rain detected. Use the shelly BLEdebug app to set BC on, and leave its broadcast ENCRYPTION OFF - there is no key support here.",
+   "text": "Ecowitt WS90 7-in-1 weather station Powered by Shelly (SBWS-90CM): BTHome over FCD2, broadcasts on a timer and splits one reading over two frames - temp, hum, pressure, dewpoint, light, UV, wind, gust, direction, rain total, rain detected (which also drives onOffState) and the volts on its solar capacitor. Set BEACON MODE on in the shelly app, and leave its broadcast ENCRYPTION OFF - there is no key support here.",
    "textForMenu": "",
    "useOnlyThisTagToAcceptBeaconMsgDefault": 0
   },
@@ -1564,7 +1564,7 @@
    "sensorFunctions": "",
    "sequence": 0,
    "subType": {},
-   "text": "Shelly BLE Door button, use shelly BLEdebug app to set BC on",
+   "text": "Shelly BLU DOOR / WINDOW sensor (SBDW-002C): magnet contact, onOffState is true while the magnet is AWAY = open, plus light level and tilt. set BEACON MODE on in the shelly app",
    "textForMenu": "",
    "useOnlyThisTagToAcceptBeaconMsgDefault": 0
   },
@@ -1596,7 +1596,7 @@
    "sensorFunctions": "",
    "sequence": 0,
    "subType": {},
-   "text": "Shelly BLE Motion, use shelly BLEdebug app to set BC on",
+   "text": "Shelly BLU MOTION sensor (SBMO-003Z): motion and button press, plus light level. set BEACON MODE on in the shelly app",
    "textForMenu": "",
    "useOnlyThisTagToAcceptBeaconMsgDefault": 0
   },

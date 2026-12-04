@@ -1148,6 +1148,12 @@ If specififc MAC specified: 10 messages or max 10 seconds, if mac =*: 33 message
 				<CallbackMethod>printRPIpropsCALLBACKmenu</CallbackMethod>
 			</Field>
 
+			<Field id="printShellyBonds" type="button" tooltip="which rPis hold pairing keys for each shelly BLU button, on WHICH RADIO, what the device state says, and what is saved as a backup here - a pairing that does not work is nearly always one of those disagreeing with the others. The keys themselves are not printed, only which key sections exist">
+				<Label>Print shelly BLU pairings (bonds) of all buttons and rPis to logfile</Label>
+				<Title>execute</Title>
+				<CallbackMethod>printShellyBondsCALLBACKmenu</CallbackMethod>
+			</Field>
+
 			<Field id="printDeviceDictLabel0" type="label">
 				<Label></Label>
 			</Field>

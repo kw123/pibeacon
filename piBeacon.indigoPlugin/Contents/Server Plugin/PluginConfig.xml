@@ -563,6 +563,9 @@ or ancient python2 rPis. Override per rPi: rpi device edit.</Label>
 			<Option value="1.0"      >meter/s</Option>
 			<Option value="0.01"     >cm/s</Option>
 			<Option value="0.0254"   >inches/s</Option>
+			<!-- 0.348 is a typo for 0.3048, but it is the key already STORED in every config
+			     that has feet/s selected, so changing it here would silently reset their choice.
+			     convSpeed() in plugin.py accepts both and uses the correct factor either way. -->
 			<Option value="0.348"    >feet/s</Option>
 			<Option value="0.9144"   >yard/s</Option>
 			<Option value="3.6"      >km/h</Option>

@@ -1766,6 +1766,38 @@ def startBlueTooth(pi, reUse=False, thisHCI="", trymyBLEmac="", hardreset=False)
 			elif _uartHCI != "" and broadcastHCI != _uartHCI and _uartHCI != "{}".format(useHCIForBeacon):
 				U.logger.log(20,"broadcast role -> {} (the internal/uart radio) - uart = broadcast + connect by rule, which also keeps the scan dongle clear of legacy advertising commands".format(_uartHCI))
 				broadcastHCI = _uartHCI
+			# A PIN ON THE BROADCAST OUTRANKS EVERYTHING ABOVE - continuity included. Two of the log
+			# lines in this very block have been telling people to "pin it in the device dialog if it
+			# really should move" since it was written, and the dialog offered scanner, BLEconnect and
+			# ignore - never the broadcast. So the one role whose radio the user has a reason to choose
+			# was the one role that could not be chosen: this mac is the rpi's IDENTITY (piMAC - what
+			# the other rpis hear for online detection and what the plugin links the rpi device to), so
+			# a pin here is also the only way to say "this rpi IS this mac" and keep it that way when
+			# dongles come and go.
+			# NO taken=() EXCLUSION. The broadcast legitimately SHARES a radio - with the scanner on a
+			# 1-radio rpi, with connect on the internal by rule - so excluding radios that hold another
+			# role would make this pin unusable on exactly the rpis that have something to pin.
+			_pinBC = pinnedRadio(("broadcast",), HCIs["hci"])
+			if _pinBC != "":
+				if _pinBC != broadcastHCI:
+					_bcMacNew = "{}".format(HCIs["hci"].get(_pinBC,{}).get("BLEmac","")).upper()
+					U.logger.log(20,"broadcast role PINNED to {} ({}) by the device dialog - it would otherwise be {}. This radio's mac is this rpi's IDENTITY (piMAC){}".format(
+						_pinBC, _bcMacNew, broadcastHCI,
+						", and it is CHANGING: the plugin relinks the rpi device from {} to it".format(_prevBC) if _prevBC not in ("", _bcMacNew) else ""))
+					broadcastHCI = _pinBC
+				# A LEGACY ADVERTISING COMMAND LOCKS A CONTROLLER into the legacy command family, so the
+				# broadcast and EXTENDED scanning cannot share one radio - that is the whole reason the
+				# block above moves the broadcast away. The user has now said where the broadcast goes,
+				# so it is extended scanning that gives way, the same trade a scanBLE4 pin makes. Said
+				# out loud: silently ignoring half of a pin is what makes this dialog untrustworthy.
+				if _wantExt and not extScanBlockedByAdv[0] and _pinBC == "{}".format(useHCIForBeacon):
+					extScanBlockedByAdv[0] = True
+					U.logger.log(30,"WARNING extended (BLE5) scanning is now OFF on this rpi: the iBeacon broadcast is PINNED to {}, the radio that is also doing the scanning, and a legacy advertising command locks that controller out of extended mode. Pin the broadcast to another radio to get BLE5 back".format(_pinBC))
+					try:	reportBLE5("no - the broadcast is pinned to the scan radio")
+					except Exception:	pass
+				# the identity is whatever was pinned, and the line above says so - the "it is changing
+				# because of extended scanning" warning below would contradict it.
+				_mustLeave = False
 			if _mustLeave:
 				U.logger.log(30,"WARNING this rpi's IDENTITY mac is changing: the broadcast moves off {} ({}) onto {} ({}), because that radio is doing EXTENDED scanning now and a legacy advertising command would lock it out of extended mode. The plugin relinks the rpi device to the new mac. To keep the old identity instead, pin the scan radio to 'scanner BLE4' in the device dialog".format(
 								useHCIForBeacon, _prevBC, broadcastHCI, HCIs["hci"].get(broadcastHCI,{}).get("BLEmac","")))
